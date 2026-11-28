@@ -37,7 +37,7 @@ export class Room {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
-    this.broadcast();
+    await this.broadcast();
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -45,23 +45,32 @@ export class Room {
     return this.ctx.getWebSockets().filter((s) => s !== except && s.readyState === 1).length;
   }
 
-  broadcast(except) {
-    const n = String(this.count(except));
+  // 현재 접속자 수(n)와 누적 사용자 수(t)를 모든 연결에 알려 줌
+  async broadcast(except) {
+    const t = (await this.ctx.storage.get('total')) || 0;
+    const msg = JSON.stringify({ n: this.count(except), t });
     for (const s of this.ctx.getWebSockets()) {
       if (s === except || s.readyState !== 1) continue;
-      try { s.send(n); } catch (e) {}
+      try { s.send(msg); } catch (e) {}
     }
   }
 
-  async webSocketMessage() {}
+  // 처음 사용하는 기기가 'new'를 한 번 보내면 누적 사용자 +1 (기기 번호 등은 받지 않음)
+  async webSocketMessage(ws, message) {
+    if (message === 'new') {
+      const t = ((await this.ctx.storage.get('total')) || 0) + 1;
+      await this.ctx.storage.put('total', t);
+      await this.broadcast();
+    }
+  }
 
   async webSocketClose(ws) {
     try { ws.close(); } catch (e) {}
-    this.broadcast(ws);
+    await this.broadcast(ws);
   }
 
   async webSocketError(ws) {
     try { ws.close(); } catch (e) {}
-    this.broadcast(ws);
+    await this.broadcast(ws);
   }
 }
